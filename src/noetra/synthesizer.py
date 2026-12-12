@@ -62,12 +62,11 @@ class ContextSynthesizer:
         """Retorna (resposta, provedor_utilizado)."""
         if not results:
             return (
-                "Nenhum trecho relevante foi encontrado no contexto indexado "
-                "para essa consulta.",
+                "Nenhum trecho relevante foi encontrado no contexto indexado para essa consulta.",
                 "extractive",
             )
 
-        provider = self.config.llm_provider.lower()
+        provider = (self.config.llm_provider or "none").strip().lower()
         prompt = build_prompt(query, results)
 
         if provider == "ollama":
@@ -100,7 +99,12 @@ class ContextSynthesizer:
         )
         with urllib.request.urlopen(req, timeout=self.config.llm_timeout_seconds) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data.get("response", "").strip()
+        if not isinstance(data, dict):
+            raise ValueError("resposta do Ollama não é um objeto JSON")
+        text = data.get("response")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("resposta do Ollama vazia")
+        return text.strip()
 
     def _call_openai(self, prompt: str) -> str:
         url = f"{self.config.openai_base_url.rstrip('/')}/chat/completions"
@@ -126,7 +130,13 @@ class ContextSynthesizer:
         )
         with urllib.request.urlopen(req, timeout=self.config.llm_timeout_seconds) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return data["choices"][0]["message"]["content"].strip()
+        try:
+            text = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise ValueError("resposta OpenAI-compatible malformada") from exc
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("resposta OpenAI-compatible vazia")
+        return text.strip()
 
     def _extractive_summary(self, query: str, results: list[SearchResult]) -> str:
         lines = [f"Encontrados {len(results)} trecho(s) relevantes para: '{query}'"]

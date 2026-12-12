@@ -7,7 +7,7 @@ from pathlib import Path
 from .config import NoetraConfig
 from .models import ContextReport, ProjectMetadata, SearchResult
 from .retriever import ContextRetriever
-from .scanner import scan_project
+from .scanner import list_indexable_files, scan_project
 from .synthesizer import ContextSynthesizer
 
 
@@ -33,12 +33,29 @@ class NoetraAgent:
         return metadata
 
     def ensure_indexed(self) -> ProjectMetadata:
-        """Carrega o índice em cache ou indexa o projeto automaticamente."""
-        if self.retriever.chunks and self.retriever.metadata:
+        """Usa o cache apenas se ele estiver íntegro e fresco; senão reindexa.
+
+        O frescor é conferido por um manifesto leve (tamanho + mtime de cada
+        arquivo candidato): arquivo novo, removido ou alterado invalida o
+        cache, em vez de a busca responder com conteúdo velho.
+        """
+        manifest = list_indexable_files(self.project_path, self.config)
+        if (
+            self.retriever.chunks
+            and self.retriever.metadata
+            and self.retriever.metadata.file_stats == manifest
+        ):
             return self.retriever.metadata
 
         index_path = self.config.index_file_path(self.project_path)
-        if self.retriever.load(index_path) and self.retriever.metadata:
+        if (
+            self.retriever.load(
+                index_path,
+                expected_manifest=manifest,
+                expected_root=str(self.project_path),
+            )
+            and self.retriever.metadata
+        ):
             return self.retriever.metadata
 
         return self.index_project(persist=True)
@@ -51,6 +68,10 @@ class NoetraAgent:
         reindex: bool = False,
     ) -> list[SearchResult]:
         """Pesquisa trechos relevantes no contexto do projeto."""
+        if not query or not query.strip():
+            raise ValueError("consulta de busca vazia")
+        if top_k < 1:
+            raise ValueError("top_k deve ser >= 1")
         if reindex:
             self.index_project(persist=True)
         else:
@@ -65,6 +86,8 @@ class NoetraAgent:
         reindex: bool = False,
     ) -> ContextReport:
         """Recupera evidências do projeto e sintetiza uma resposta contextualizada."""
+        if not question or not question.strip():
+            raise ValueError("pergunta vazia")
         results = self.search(
             query=question,
             top_k=top_k,

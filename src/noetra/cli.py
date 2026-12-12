@@ -12,12 +12,18 @@ from .agent import NoetraAgent
 from .config import NoetraConfig
 
 
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("deve ser >= 1")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="noetra",
         description=(
-            "Noetra — Agente de pesquisa de contexto de projetos e "
-            "recuperação de informações."
+            "Noetra — Agente de pesquisa de contexto de projetos e recuperação de informações."
         ),
     )
     parser.add_argument("--version", action="version", version=f"noetra {__version__}")
@@ -41,11 +47,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_tree.add_argument("path", nargs="?", default=".", help="Caminho do projeto.")
     p_tree.add_argument("--reindex", action="store_true", help="Força reindexação.")
+    p_tree.add_argument("--json", action="store_true", help="Exibe saída em JSON.")
 
     p_search = subparsers.add_parser("search", help="Pesquisa trechos relevantes no projeto.")
     p_search.add_argument("query", help="Consulta de busca.")
     p_search.add_argument("--path", default=".", help="Caminho do projeto.")
-    p_search.add_argument("--top-k", type=int, default=5, help="Máximo de resultados.")
+    p_search.add_argument("--top-k", type=_positive_int, default=5, help="Máximo de resultados.")
     p_search.add_argument(
         "--filter",
         dest="path_filter",
@@ -61,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ask.add_argument("question", help="Pergunta sobre o projeto.")
     p_ask.add_argument("--path", default=".", help="Caminho do projeto.")
-    p_ask.add_argument("--top-k", type=int, default=5, help="Número de evidências.")
+    p_ask.add_argument("--top-k", type=_positive_int, default=5, help="Número de evidências.")
     p_ask.add_argument(
         "--filter",
         dest="path_filter",
@@ -81,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def _run(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -107,9 +114,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "tree":
         agent = NoetraAgent(target_path, config=config)
         meta = agent.inspect_project(reindex=args.reindex)
-        print(f"[Noetra] Arquivos indexados ({meta.total_files}):")
-        for rel in meta.indexed_files:
-            print(f"  - {rel}")
+        if args.json:
+            payload = {"total_files": meta.total_files, "files": meta.indexed_files}
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(f"[Noetra] Arquivos indexados ({meta.total_files}):")
+            for rel in meta.indexed_files:
+                print(f"  - {rel}")
         return 0
 
     if args.command == "search":
@@ -130,8 +141,7 @@ def main(argv: list[str] | None = None) -> int:
             for idx, res in enumerate(results, start=1):
                 c = res.chunk
                 header = (
-                    f"\n[{idx}] {c.file_path}:{c.start_line}-{c.end_line} "
-                    f"(score={res.score:.2f})"
+                    f"\n[{idx}] {c.file_path}:{c.start_line}-{c.end_line} (score={res.score:.2f})"
                 )
                 print(header)
                 if res.matched_terms:
@@ -156,6 +166,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Ponto de entrada da CLI: erros esperados viram mensagem limpa (exit 2)."""
+    try:
+        return _run(argv)
+    except (FileNotFoundError, NotADirectoryError, ValueError) as exc:
+        print(f"[Noetra] Erro: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
