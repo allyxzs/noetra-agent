@@ -29,7 +29,14 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Run linter (ruff)
-        run: ruff check src tests
+        run: |
+          ruff check src tests
+          ruff format --check src tests
 
       - name: Run tests (pytest)
-        run: pytest -v
+        run: pytest -q --cov=noetra
+
+      - name: Smoke test da CLI
+        run: |
+          noetra --version
+          python -m noetra --version
